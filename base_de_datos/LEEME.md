@@ -39,6 +39,14 @@ Para instalar o actualizar la aplicación, ejecuta `INICIAR_PROYECTO.bat`: Flywa
 3. Para cargar inventario ficticio, detén temporalmente la API: desde la raíz ejecuta `docker compose --env-file infra/.env -f infra/compose.yml --profile full stop api`. MySQL permanece iniciado.
 4. Conéctate con MySQL Workbench a **127.0.0.1**, puerto **3307**, usuario **root**, usando **MYSQL_ROOT_PASSWORD** de tu archivo privado `infra/.env`. El usuario de ejecución de la aplicación conserva sus privilegios limitados.
 5. Abre `insercion_datos_demo.sql` y ejecuta el archivo completo. Se cargan tres lotes con 70, 20 y 5 días hasta el vencimiento: verde, amarillo y rojo inicialmente. Las fechas avanzan con el tiempo; repetir el SQL conserva los lotes ya cargados.
+
+| Producto de demostración | EAN-13 de uso interno |
+| --- | --- |
+| Arroz | 2000000000015 |
+| Leche | 2000000000022 |
+| Yogur | 2000000000039 |
+
+La carga asigna estos códigos a los productos de demostración importados anteriormente si su EAN estaba vacío. Si encuentra un código en conflicto, detiene la carga y revierte la transacción.
 6. Inicia nuevamente la API: `docker compose --env-file infra/.env -f infra/compose.yml --profile full start api`. Recarga la interfaz y comprueba **Productos**, **Lotes** y **Resumen**. La aplicación genera las alertas al evaluar los lotes.
 
 La carga requiere un programador activo y la estructura actual. Si encuentra un SKU de ejemplo ocupado por otro producto, rechaza la carga y revierte sus cambios. Si aparece ese error, ejecuta `DROP PROCEDURE IF EXISTS cargar_demo_mass_v1;` antes de reintentar. El procedimiento se elimina automáticamente después de una carga correcta.

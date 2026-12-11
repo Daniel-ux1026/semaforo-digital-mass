@@ -91,9 +91,15 @@
    }
    @if(view()==='Lotes'){
     <details class="panel" (toggle)="!$any($event.target).open && stopCamera()"><summary>＋ Ingresar lote y escanear producto</summary>
-     <div class="scan-row"><label>Código EAN-13<input [formControl]="barcode" inputmode="numeric" maxlength="13" placeholder="Código de 13 dígitos"></label><button (click)="lookup()" [disabled]="busy()">Buscar código</button><button (click)="startCamera()" [disabled]="scanning()"><mass-icon name="scan"/> Abrir cámara</button></div>
-     @if(scanning()){<video #video muted playsinline class="camera"></video><button (click)="stopCamera()">Cerrar cámara</button>}
-     <p class="muted">Si el código no aparece, solicita el alta del producto. Escribe el lote y las fechas del envase.</p>
+     <div class="scan-row"><label>Código EAN-13<input [formControl]="barcode" (input)="unknownBarcode.set(false)" (keydown.enter)="lookup()" [readOnly]="busy()" inputmode="numeric" maxlength="13" placeholder="Código de 13 dígitos"></label><button (click)="lookup()" [disabled]="busy()">Buscar código</button><button (click)="startCamera()" [disabled]="scanning()||busy()"><mass-icon name="scan"/> Abrir cámara</button></div>
+     @if(scanning()){
+      <div class="camera-frame">
+       <video #video autoplay muted playsinline class="camera" aria-label="Vista previa de la cámara"></video>
+       <button type="button" (click)="stopCamera()">Cerrar cámara</button>
+       <p class="muted">Coloca todas las barras dentro del encuadre.</p>
+      </div>
+     }
+     <p class="muted">Escanea un producto del catálogo o escribe los 13 dígitos. Completa el lote y las fechas según el envase.</p>
      <div class="scan-row"><label>Buscar producto por nombre<input [formControl]="catalogQuery"></label><button (click)="searchProducts()">Buscar catálogo</button>@if(catalogMore()){<button (click)="searchProducts(true)">Más productos</button>}</div>@if(unknownBarcode()&&admin()){<button (click)="registerUnknown()">Registrar este código en el catálogo</button>}
      <form class="form-grid" [formGroup]="lotForm" (ngSubmit)="receive()" (input)="newReceiptAttempt()" (change)="newReceiptAttempt()"><label>Producto y unidad base<select formControlName="productId"><option [ngValue]="null">Seleccione producto</option>@for(p of catalogProducts();track p.id){@if(p.active){<option [ngValue]="p.id">{{p.name}} · {{p.unit}}</option>}}</select></label><label>Identificador del lote<input formControlName="code" maxlength="60"></label><label>Recepción<input type="date" formControlName="received"></label><label>Vencimiento<input type="date" formControlName="expiry"></label><label>Cantidad en unidad base<input type="number" formControlName="quantity" min="0.001" step="0.001"></label>@if(admin()){<label>Costo por unidad (S/), opcional<input type="number" formControlName="cost" min="0" step="0.0001"></label>}<div class="form-actions"><button class="primary" [disabled]="busy()||lotForm.invalid||!api.online()">Confirmar ingreso</button></div></form>
     </details>

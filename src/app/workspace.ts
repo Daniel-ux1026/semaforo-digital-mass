@@ -44,7 +44,10 @@ export class Workspace implements OnInit,OnDestroy {
  private readonly destroyRef=inject(DestroyRef);
  private readonly cancelInventoryLoad=new Subject<void>();
  private searchTimer?:ReturnType<typeof setTimeout>;
- private controls?:IScannerControls;private cameraGeneration=0;private key=crypto.randomUUID();private receiptKey=crypto.randomUUID();private opener?:HTMLElement;
+ private controls?:IScannerControls;
+ private cameraStream?:MediaStream;
+ private cameraGeneration=0;
+ private key=crypto.randomUUID();private receiptKey=crypto.randomUUID();private opener?:HTMLElement;
  readonly filters=this.fb.nonNullable.group({q:'',state:'',exhausted:false});
  readonly inventoryView=computed(()=>['Resumen','Alertas','Lotes','Productos'].includes(this.view()));
  readonly productForm=this.fb.nonNullable.group({sku:['',Validators.required],ean:'',name:['',Validators.required],category:['',Validators.required],unit:'UNIDAD',warningDays:[30,Validators.min(1)],criticalDays:[15,Validators.min(0)],active:true});
@@ -58,7 +61,11 @@ export class Workspace implements OnInit,OnDestroy {
  admin(){return this.api.user()?.role==='ADMIN';}
  manager(){return ['ADMIN','SUPERVISOR'].includes(this.api.user()?.role??'');}
  nav():View[]{return this.admin()?['Resumen','Alertas','Productos','Lotes','Reportes','Personal','Auditoría','Automatización','Base de datos','Mi cuenta']:this.manager()?['Resumen','Alertas','Productos','Lotes','Reportes','Mi cuenta']:['Resumen','Alertas','Productos','Lotes','Mi cuenta'];}
- today(){return new Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());}
+ today(){
+  const parts=new Intl.DateTimeFormat('en-CA',{timeZone:'America/Lima',year:'numeric',month:'2-digit',day:'2-digit'}).formatToParts(new Date());
+  const values=Object.fromEntries(parts.map(({type,value})=>[type,value]));
+  return `${values['year']}-${values['month']}-${values['day']}`;
+ }
  ngOnInit(){
   if(this.api.user()?.mustChange)this.view.set('Mi cuenta');
   this.filters.valueChanges.pipe(takeUntilDestroyed(this.destroyRef)).subscribe(()=>this.scheduleInventorySearch());
@@ -84,6 +91,9 @@ export class Workspace implements OnInit,OnDestroy {
  @HostListener('document:keydown',['$event']) menuKeys(event:KeyboardEvent){
   if(event.key==='Escape'&&this.notificationsOpen()&&!this.selected()&&!this.resetTarget()){this.closeNotifications();return;}
   if(!this.menu())return;if(event.key==='Escape'){event.preventDefault();this.toggleMenu(false);}if(event.key==='Tab'){const controls=[...document.querySelectorAll<HTMLElement>('.sidebar button:not([disabled]),.sidebar a')].filter(e=>e.getClientRects().length);const first=controls[0],last=controls.at(-1);if(event.shiftKey&&document.activeElement===first){event.preventDefault();last?.focus();}else if(!event.shiftKey&&document.activeElement===last){event.preventDefault();first?.focus();}}
+ }
+ @HostListener('document:visibilitychange') stopHiddenCamera(){
+  if(document.hidden&&this.scanning())this.stopCamera();
  }
 
  async go(view:View,state='',q=''){
@@ -190,17 +200,91 @@ export class Workspace implements OnInit,OnDestroy {
  async searchReportProducts(){await this.run(async()=>{const p=await this.api.get<Page<Product>>('/products?q='+encodeURIComponent(this.reportQuery.value));this.reportProducts.set(p.items);this.reportForm.controls.productId.setValue('');if(p.hasNext)this.notice.set('Se muestran 25 coincidencias; escribe un nombre o SKU más específico.');});}
  async receive(){if(this.lotForm.invalid)return;await this.run(async()=>{const inValue=this.lotForm.getRawValue();const body={...inValue,...(!this.admin()?{cost:null}:{})};if(!window.confirm('¿Confirmar ingreso del lote en la unidad base indicada?'))return;await this.api.post('/lots',body,this.receiptKey);this.receiptKey=crypto.randomUUID();this.lotForm.patchValue({code:'',quantity:1,cost:null});await this.load();this.notice.set('Ingreso guardado.');});}
  newReceiptAttempt(){this.receiptKey=crypto.randomUUID();}
- async lookup(){this.unknownBarcode.set(false);await this.run(async()=>{const code=this.barcode.value.trim();if(!validEan(code))throw new Error('Ingrese un EAN-13 con checksum válido.');let p:Product;try{p=await this.api.get<Product>('/products/barcode/'+code);}catch(e){if(e instanceof HttpErrorResponse&&e.status===404)this.unknownBarcode.set(true);throw e;}if(!p.active)throw new Error('El producto está inactivo.');this.catalogProducts.set([p]);this.newReceiptAttempt();this.lotForm.patchValue({productId:p.id});this.notice.set('Producto encontrado: '+p.name);});}
- async registerUnknown(){const ean=this.barcode.value.trim();this.resetProduct();this.productForm.controls.ean.setValue(ean);this.newProductOpen.set(true);await this.go('Productos');}
- async startCamera(){
-  this.error.set('');this.scanning.set(true);const generation=++this.cameraGeneration;
-  try{if(!window.isSecureContext)throw new Error('La cámara requiere HTTPS o localhost. Use entrada manual.');const {BrowserMultiFormatReader}=await import('@zxing/browser');await new Promise<void>(resolve=>setTimeout(resolve,0));
-   if(generation!==this.cameraGeneration)return;
-   const controls=await new BrowserMultiFormatReader().decodeFromConstraints({video:{facingMode:{ideal:'environment'}},audio:false},this.video!.nativeElement,(result,_error,control)=>{if(result&&validEan(result.getText())){control.stop();this.barcode.setValue(result.getText());this.stopCamera();void this.lookup();}});
-   if(generation!==this.cameraGeneration)controls.stop();else this.controls=controls;
-  }catch{this.stopCamera();this.error.set('No se pudo abrir la cámara. Revise permisos o ingrese el código manualmente.');}
+ async lookup(){
+  this.stopCamera();
+  await this.run(async()=>{
+   const code=this.barcode.value.trim();
+   this.unknownBarcode.set(false);
+   this.catalogRevision++;
+   this.catalogPage=0;
+   this.catalogMore.set(false);
+   this.lotForm.controls.productId.setValue(null);
+   this.newReceiptAttempt();
+   if(!validEan(code))throw new Error('Ingresa un EAN-13 válido de 13 dígitos.');
+   let product:Product;
+   try{
+    product=await this.api.get<Product>('/products/barcode/'+code);
+   }catch(error){
+    if(error instanceof HttpErrorResponse&&error.status===404){
+     this.unknownBarcode.set(true);
+     throw new Error('El código se leyó, pero el producto no está en el catálogo.');
+    }
+    throw error;
+   }
+   if(!product.active)throw new Error('El producto está inactivo.');
+   this.catalogProducts.set([product]);
+   this.lotForm.controls.productId.setValue(product.id);
+   this.notice.set('Producto encontrado: '+product.name);
+  });
  }
- stopCamera(){this.cameraGeneration++;this.controls?.stop();this.controls=undefined;const stream=this.video?.nativeElement.srcObject;if(stream instanceof MediaStream)stream.getTracks().forEach(t=>t.stop());this.scanning.set(false);}
+ async registerUnknown(){
+  const ean=this.barcode.value.trim();
+  if(!this.admin()||!this.unknownBarcode()||!validEan(ean))return;
+  this.resetProduct();this.productForm.controls.ean.setValue(ean);this.newProductOpen.set(true);await this.go('Productos');
+ }
+ async startCamera(){
+  if(this.scanning()||this.busy())return;
+  this.error.set('');
+  this.notice.set('');
+  if(!window.isSecureContext){
+   this.error.set('Abre la aplicación por HTTPS para usar la cámara o escribe el código.');
+   return;
+  }
+  if(!navigator.mediaDevices?.getUserMedia){
+   this.error.set('Este navegador no ofrece acceso a la cámara. Puedes escribir el código.');
+   return;
+  }
+  this.scanning.set(true);
+  const generation=++this.cameraGeneration;
+  try{
+   const stream=await navigator.mediaDevices.getUserMedia({video:{
+    facingMode:{ideal:'environment'},width:{ideal:1280},height:{ideal:720},
+   },audio:false});
+   if(generation!==this.cameraGeneration){
+    stream.getTracks().forEach(track=>track.stop());
+    return;
+   }
+   this.cameraStream=stream;
+   const {BrowserMultiFormatReader}=await import('@zxing/browser');
+   if(generation!==this.cameraGeneration)return;
+   const preview=this.video?.nativeElement;
+   if(!preview)throw new Error('Vista de cámara no disponible');
+   const controls=await new BrowserMultiFormatReader().decodeFromStream(stream,preview,(result)=>{
+    if(generation!==this.cameraGeneration||!result)return;
+    const code=result.getText();
+    if(!validEan(code))return;
+    this.barcode.setValue(code);
+    void this.lookup();
+   });
+   if(generation===this.cameraGeneration)this.controls=controls;
+   else controls.stop();
+  }catch(error){
+   if(generation!==this.cameraGeneration)return;
+   this.stopCamera();
+   const name=error instanceof DOMException?error.name:'';
+   if(name==='NotAllowedError')this.error.set('Permiso de cámara denegado. Habilítalo en el navegador o escribe el código.');
+   else if(name==='NotFoundError')this.error.set('No se encontró una cámara. Puedes escribir el código.');
+   else this.error.set('No se pudo abrir la cámara. Cierra otras aplicaciones que la estén usando o escribe el código.');
+  }
+ }
+ stopCamera(){
+  this.cameraGeneration++;
+  this.controls?.stop();
+  this.controls=undefined;
+  this.cameraStream?.getTracks().forEach(track=>track.stop());
+  this.cameraStream=undefined;
+  this.scanning.set(false);
+ }
  async open(l:Lot){this.opener=document.activeElement as HTMLElement;this.selected.set(l);this.key=crypto.randomUUID();this.actionForm.reset({source:l.normal>0?'NORMAL':'PROMO',quantity:1,reason:'',reversalOf:0});this.history.set([]);this.historyIndex.set(0);this.historyMore.set(false);this.error.set('');this.dialog.nativeElement.showModal();await this.loadHistory(0);}
  async loadHistory(page:number){const id=this.selected()?.id;if(!id)return;const revision=++this.historyRevision;this.historyLoading.set(true);try{const r=await this.api.get<Page<RecordRow>>('/lots/'+id+'/history/page?page='+page);if(this.selected()?.id!==id||revision!==this.historyRevision)return;this.history.set(r.items);this.historyIndex.set(page);this.historyMore.set(r.hasNext);}catch(e){this.error.set(this.api.error(e));}finally{if(revision===this.historyRevision)this.historyLoading.set(false);}}
  close(){if(this.busy())return;this.dialog.nativeElement.close();this.selected.set(null);this.opener?.focus();}

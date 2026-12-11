@@ -2,7 +2,7 @@
 -- MySQL 8.4. Inicie antes la aplicación para aplicar las migraciones V1 a V6
 -- y crear su programador con BOOTSTRAP_DNI y BOOTSTRAP_PASSWORD locales.
 -- No contiene cuentas, contraseñas, tokens ni datos personales.
--- Crea tres productos y tres lotes: verde, amarillo y rojo al importarlos.
+-- Crea tres productos con códigos EAN-13 de prueba y tres lotes.
 -- Puede ejecutarse varias veces: no duplica ni reinicia los lotes existentes.
 -- Ejecute este archivo en su instalación local de prueba, con la API detenida.
 -- Se necesita permiso temporal para crear y eliminar el procedimiento de carga.
@@ -20,14 +20,15 @@ BEGIN
  DECLARE lote BIGINT;
  DECLARE creados INT DEFAULT 0;
  DECLARE sku_demo VARCHAR(40);
+ DECLARE ean_demo VARCHAR(13);
  DECLARE nombre_demo VARCHAR(120);
  DECLARE dias INT;
  DECLARE cantidad DECIMAL(14,3);
  DECLARE costo DECIMAL(14,4);
  DECLARE ejemplos CURSOR FOR
-  SELECT 'DEMO-MASS-ARROZ', 'Arroz de demostración', 70, 50.000, 3.5000
-  UNION ALL SELECT 'DEMO-MASS-LECHE', 'Leche de demostración', 20, 40.000, 4.2000
-  UNION ALL SELECT 'DEMO-MASS-YOGUR', 'Yogur de demostración', 5, 30.000, 2.8000;
+  SELECT 'DEMO-MASS-ARROZ', '2000000000015', 'Arroz de demostración', 70, 50.000, 3.5000
+  UNION ALL SELECT 'DEMO-MASS-LECHE', '2000000000022', 'Leche de demostración', 20, 40.000, 4.2000
+  UNION ALL SELECT 'DEMO-MASS-YOGUR', '2000000000039', 'Yogur de demostración', 5, 30.000, 2.8000;
  DECLARE CONTINUE HANDLER FOR NOT FOUND SET fin=TRUE;
  DECLARE EXIT HANDLER FOR SQLEXCEPTION
  BEGIN
@@ -48,17 +49,18 @@ BEGIN
 
  OPEN ejemplos;
  cargar: LOOP
-  FETCH ejemplos INTO sku_demo,nombre_demo,dias,cantidad,costo;
+  FETCH ejemplos INTO sku_demo,ean_demo,nombre_demo,dias,cantidad,costo;
   IF fin THEN LEAVE cargar; END IF;
 
   IF EXISTS(SELECT 1 FROM productos WHERE sku=sku_demo AND
    (name<>nombre_demo OR category<>'Demostración' OR unit<>'UNIDAD' OR
-    active<>TRUE OR warning_days<>30 OR critical_days<>15)) THEN
+    active<>TRUE OR warning_days<>30 OR critical_days<>15 OR (ean IS NOT NULL AND ean<>ean_demo))) THEN
    SIGNAL SQLSTATE '45000' SET MESSAGE_TEXT='Un SKU de ejemplo ya pertenece a un producto diferente. No se modificaron los datos.';
   END IF;
   INSERT INTO productos(sku,ean,name,category,unit,active,warning_days,critical_days)
-   SELECT sku_demo,NULL,nombre_demo,'Demostración','UNIDAD',TRUE,30,15
+   SELECT sku_demo,ean_demo,nombre_demo,'Demostración','UNIDAD',TRUE,30,15
    WHERE NOT EXISTS(SELECT 1 FROM productos WHERE sku=sku_demo);
+  UPDATE productos SET ean=ean_demo WHERE sku=sku_demo AND ean IS NULL;
   SELECT id INTO producto FROM productos WHERE sku=sku_demo;
 
   IF NOT EXISTS(SELECT 1 FROM lotes WHERE product_id=producto AND code='LOTE-DEMO-MASS-01') THEN

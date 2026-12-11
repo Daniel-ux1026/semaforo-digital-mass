@@ -280,7 +280,8 @@ La ejecución local utiliza Docker Compose. La puesta en producción requiere co
 - El sistema administra una tienda.
 - La versión documentada se verifica en local. El despliegue público requiere configuración y validación.
 - La PWA conserva recursos estáticos. Las operaciones y consultas de inventario requieren conexión con la API.
-- La cámara del escáner requiere permiso del navegador y un contexto seguro, como localhost o HTTPS.
+- En un celular, abre la aplicación por HTTPS y permite el acceso a la cámara. En la computadora donde corre el servidor, también puedes usar localhost. La dirección HTTP de la computadora en la red local no habilita la cámara del celular.
+- Para ensayar en una instalación de prueba, carga los [datos de demostración](base_de_datos/LEEME.md). En **Lotes → Ingresar lote y escanear producto**, abre la cámara y apunta a un EAN-13 conocido. También puedes escribir el código y pulsar **Buscar código**. La lectura selecciona el producto. El lote, la fecha y la cantidad se completan antes de guardar.
 - OpenAI, SMTP y los flujos de n8n requieren configuración propia.
 - Las alertas de vencimiento se consultan al abrir el panel y se actualizan periódicamente cada 45 segundos mientras la página está visible. Las solicitudes de contraseña del programador se consultan cada 3 segundos.
 
