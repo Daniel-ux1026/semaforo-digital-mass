@@ -224,7 +224,9 @@ small { font-size: .78rem; }
 .data-selector label { max-width: 320px; }
 .data-selector > span { align-self: center; }
 .scan-row { margin-block: 12px; }
-.camera { display: block; width: min(100%,450px); border-radius: 15px; background: #101d31; }
+.camera-frame { display: grid; justify-items: start; gap: 10px; margin-block: 14px; }
+.camera-frame p { margin: 0; }
+.camera { display: block; width: min(100%,450px); max-height: 42dvh; object-fit: contain; aspect-ratio: 4/3; border-radius: 15px; background: #101d31; }
 summary { display: flex; align-items: center; gap: 8px; cursor: pointer; font-weight: 700; color: var(--deep); min-height: 36px; list-style: none; }
 summary::-webkit-details-marker { display: none; }
 summary::before { content: "›"; display: grid; place-items: center; width: 27px; height: 27px; border-radius: 8px; background: #e9f1ff; font-size: 1.35rem; flex: none; }
